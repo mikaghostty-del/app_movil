@@ -1,0 +1,16 @@
+node_modules/
+dist/
+
+# Configuración local y secretos
+.env
+.env.local
+.env.*.local
+credenciales-prueba.local.txt
+*.local.txt
+
+# Editores
+.idea/
+.vscode/
+
+*.log
+*.tsbuildinfo
