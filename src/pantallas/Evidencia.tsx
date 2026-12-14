@@ -1,11 +1,9 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { api, ErrorSGR, type Actividad, type Item } from '../services'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { api, ErrorSGR, type Actividad } from '../services'
 import {
   EncabezadoModulo,
-  fechaLocal,
   formatearFecha,
   formatearTamano,
-  hoyISO,
   IconoCamara,
   IconoCheck,
   problemaFoto,
@@ -13,63 +11,41 @@ import {
   type Pantalla,
 } from '../ui'
 
-type Modo = 'existente' | 'nueva'
-type Campo = 'actividad' | 'item' | 'fecha' | 'descripcion' | 'accion' | 'foto' | 'general'
+type Campo = 'actividad' | 'foto' | 'general'
 type Errores = Partial<Record<Campo, string>>
 
-const MAX_DESCRIPCION = 500
 const ACEPTA_FOTO = 'image/jpeg,image/png,image/webp'
 
-/** Primer día que el SGR acepta para cargar: lunes de esta semana (o el anterior si hoy es lunes). */
-function fechaMinimaISO(): string {
-  const hoy = fechaLocal(hoyISO())
-  const dia = (hoy.getDay() + 6) % 7 // 0 = lunes
-  const lunes = new Date(hoy)
-  lunes.setDate(hoy.getDate() - dia - (dia === 0 ? 7 : 0))
-  return `${lunes.getFullYear()}-${String(lunes.getMonth() + 1).padStart(2, '0')}-${String(lunes.getDate()).padStart(2, '0')}`
-}
-
 /** Traduce los errores por campo del SGR a los campos de esta pantalla. */
-function erroresDesdeSGR(err: unknown, modo: Modo): Errores {
+function erroresDesdeSGR(err: unknown): Errores {
   if (!(err instanceof ErrorSGR)) return { general: 'No se pudo enviar la evidencia. Intenta nuevamente.' }
   const errores: Errores = {}
-  const mapa: Record<string, Campo> = {
-    foto: 'foto', fecha: 'fecha', item: 'item', descripcion: 'descripcion', accion: 'accion',
-  }
   for (const [campo, mensajes] of Object.entries(err.campos)) {
-    const destino = mapa[campo] ?? 'general'
+    const destino: Campo = campo === 'foto' ? 'foto' : 'general'
     errores[destino] = [errores[destino], ...mensajes].filter(Boolean).join(' ')
   }
   if (Object.keys(errores).length === 0) {
-    errores[err.codigo === 'no_encontrado' && modo === 'existente' ? 'actividad' : 'general'] = err.message
+    errores[err.codigo === 'no_encontrado' ? 'actividad' : 'general'] = err.message
   }
   return errores
 }
 
 export default function PantallaEvidencia({
   actividades,
-  items,
   actividadInicial,
   onRegistrada,
   onIr,
 }: {
   actividades: Actividad[]
-  items: Item[]
   actividadInicial?: string
   onRegistrada: (a: Actividad) => void
   onIr: (p: Pantalla) => void
 }) {
-  const hoy = hoyISO()
   const pendientes = actividades.filter((a) => a.puedeSubirEvidencia)
-  const [modo, setModo] = useState<Modo>(actividadInicial || pendientes.length > 0 ? 'existente' : 'nueva')
 
   const [actividadId, setActividadId] = useState(
     actividadInicial && pendientes.some((a) => a.id === actividadInicial) ? actividadInicial : (pendientes[0]?.id ?? ''),
   )
-  const [itemId, setItemId] = useState(items.length === 1 ? items[0].id : '')
-  const [fecha, setFecha] = useState(hoy)
-  const [descripcion, setDescripcion] = useState('')
-  const [accion, setAccion] = useState('')
   const [foto, setFoto] = useState<File | null>(null)
   const [vistaPrevia, setVistaPrevia] = useState<string | null>(null)
   const [errores, setErrores] = useState<Errores>({})
@@ -80,14 +56,9 @@ export default function PantallaEvidencia({
   const inputGaleria = useRef<HTMLInputElement>(null)
   const refs = {
     actividad: useRef<HTMLSelectElement>(null),
-    item: useRef<HTMLSelectElement>(null),
-    fecha: useRef<HTMLInputElement>(null),
-    descripcion: useRef<HTMLTextAreaElement>(null),
     foto: useRef<HTMLButtonElement>(null),
   }
   const exitoRef = useRef<HTMLHeadingElement>(null)
-  const idDesc = useId()
-  const idAccion = useId()
 
   const actividad = pendientes.find((a) => a.id === actividadId)
 
@@ -130,21 +101,13 @@ export default function PantallaEvidencia({
 
   function validar(): Errores {
     const nuevos: Errores = {}
-    if (modo === 'existente') {
-      if (!actividadId) nuevos.actividad = 'Selecciona la actividad a la que corresponde la foto.'
-    } else {
-      if (!itemId) nuevos.item = 'Selecciona el ítem del indicador.'
-      if (!fecha) nuevos.fecha = 'Indica la fecha en que realizaste la actividad.'
-      else if (fecha > hoy) nuevos.fecha = 'La actividad realizada no admite fechas futuras.'
-      else if (fecha < fechaMinimaISO()) nuevos.fecha = 'La semana de realización cerró el lunes siguiente inclusive.'
-      if (!descripcion.trim()) nuevos.descripcion = 'Describe la actividad realizada.'
-    }
+    if (!actividadId) nuevos.actividad = 'Selecciona la actividad a la que corresponde la foto.'
     if (!foto) nuevos.foto = 'Adjunta una foto como evidencia.'
     return nuevos
   }
 
   function enfocarPrimerError(e: Errores) {
-    const orden: Array<keyof typeof refs> = ['actividad', 'item', 'fecha', 'descripcion', 'foto']
+    const orden: Array<keyof typeof refs> = ['actividad', 'foto']
     const primero = orden.find((c) => e[c])
     if (primero) refs[primero].current?.focus()
   }
@@ -159,14 +122,11 @@ export default function PantallaEvidencia({
     }
     setEnviando(true)
     try {
-      const registrada =
-        modo === 'existente'
-          ? await api.subirEvidencia(actividadId, foto)
-          : await api.registrarActividad({ itemId, fecha, descripcion: descripcion.trim(), accion: accion.trim(), foto })
+      const registrada = await api.subirEvidencia(actividadId, foto)
       onRegistrada(registrada)
       setResultado(registrada)
     } catch (err) {
-      const e = erroresDesdeSGR(err, modo)
+      const e = erroresDesdeSGR(err)
       setErrores(e)
       enfocarPrimerError(e)
     } finally {
@@ -177,13 +137,9 @@ export default function PantallaEvidencia({
   function otraEvidencia() {
     setResultado(null)
     setFoto(null)
-    setDescripcion('')
-    setAccion('')
-    setFecha(hoy)
     setErrores({})
     const restantes = pendientes.filter((a) => a.id !== resultado?.id)
     setActividadId(restantes[0]?.id ?? '')
-    setModo(restantes.length > 0 ? 'existente' : 'nueva')
   }
 
   if (resultado) {
@@ -244,32 +200,6 @@ export default function PantallaEvidencia({
       <EncabezadoModulo titulo="Evidencia de actividad" subtitulo="Foto para la revisión del delegado/a" />
 
       <div className="contenido">
-        <div className="segmentos mb-3" role="group" aria-label="Tipo de carga">
-          <button
-            type="button"
-            className={`segmento ${modo === 'existente' ? 'segmento--activo' : ''}`}
-            aria-pressed={modo === 'existente'}
-            onClick={() => {
-              setModo('existente')
-              setErrores({})
-            }}
-          >
-            Actividad registrada
-            <span className="segmento__total">{pendientes.length}</span>
-          </button>
-          <button
-            type="button"
-            className={`segmento ${modo === 'nueva' ? 'segmento--activo' : ''}`}
-            aria-pressed={modo === 'nueva'}
-            onClick={() => {
-              setModo('nueva')
-              setErrores({})
-            }}
-          >
-            Nueva actividad
-          </button>
-        </div>
-
         <form noValidate onSubmit={confirmar} className="d-grid gap-3">
           {errores.general && (
             <div className="alert alert-danger small mb-0" role="alert">
@@ -279,171 +209,56 @@ export default function PantallaEvidencia({
 
           <div className="card tarjeta">
             <div className="card-body">
-              {modo === 'existente' ? (
-                pendientes.length === 0 ? (
-                  <div className="text-center py-2">
-                    <p className="fw-semibold text-navy mb-1">No tienes actividades esperando foto</p>
-                    <p className="small texto-suave mb-3">Puedes registrar una actividad realizada con su foto.</p>
-                    <button type="button" className="btn btn-outline-primary" onClick={() => setModo('nueva')}>
-                      Registrar nueva actividad
-                    </button>
-                  </div>
-                ) : (
-                  <div>
-                    <label htmlFor="actividad" className="etiqueta">
-                      Actividad sin evidencia
-                    </label>
-                    <select
-                      ref={refs.actividad}
-                      id="actividad"
-                      className={`form-select form-select-lg ${errores.actividad ? 'is-invalid' : ''}`}
-                      value={actividadId}
-                      onChange={(e) => {
-                        setActividadId(e.target.value)
-                        limpiarError('actividad')
-                      }}
-                      aria-invalid={!!errores.actividad}
-                      aria-describedby={errores.actividad ? 'actividad-error' : 'actividad-ayuda'}
-                    >
-                      <option value="">Selecciona una actividad</option>
-                      {pendientes.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.nombre} — {formatearFecha(a.fecha)}
-                        </option>
-                      ))}
-                    </select>
-                    {errores.actividad ? (
-                      <div id="actividad-error" className="invalid-feedback">
-                        {errores.actividad}
-                      </div>
-                    ) : (
-                      actividad && (
-                        <p id="actividad-ayuda" className="form-text mb-0">
-                          {actividad.codigo && <>{actividad.codigo} · </>}
-                          {actividad.item}
-                        </p>
-                      )
-                    )}
-                  </div>
-                )
+              {pendientes.length === 0 ? (
+                <div className="text-center py-2">
+                  <p className="fw-semibold text-navy mb-1">No tienes actividades esperando foto</p>
+                  <p className="small texto-suave mb-0">
+                    Cuando tengas una actividad asignada sin evidencia, aparecerá aquí para subir su foto.
+                  </p>
+                </div>
               ) : (
-                <>
-                  <div className="mb-3">
-                    <label htmlFor="item" className="etiqueta">
-                      Ítem del indicador
-                    </label>
-                    <select
-                      ref={refs.item}
-                      id="item"
-                      className={`form-select form-select-lg ${errores.item ? 'is-invalid' : ''}`}
-                      value={itemId}
-                      onChange={(e) => {
-                        setItemId(e.target.value)
-                        limpiarError('item')
-                      }}
-                      aria-invalid={!!errores.item}
-                      aria-describedby={errores.item ? 'item-error' : undefined}
-                    >
-                      <option value="">{items.length ? 'Selecciona un ítem' : 'No tienes ítems activos'}</option>
-                      {items.map((i) => (
-                        <option key={i.id} value={i.id}>
-                          {i.nombre}
-                        </option>
-                      ))}
-                    </select>
-                    {errores.item && (
-                      <div id="item-error" className="invalid-feedback">
-                        {errores.item}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="mb-3">
-                    <label htmlFor="fecha" className="etiqueta">
-                      Fecha de realización
-                    </label>
-                    <input
-                      ref={refs.fecha}
-                      id="fecha"
-                      type="date"
-                      min={fechaMinimaISO()}
-                      max={hoy}
-                      className={`form-control form-control-lg ${errores.fecha ? 'is-invalid' : ''}`}
-                      value={fecha}
-                      onChange={(e) => {
-                        setFecha(e.target.value)
-                        limpiarError('fecha')
-                      }}
-                      aria-invalid={!!errores.fecha}
-                      aria-describedby={errores.fecha ? 'fecha-error' : 'fecha-ayuda'}
-                    />
-                    {errores.fecha ? (
-                      <div id="fecha-error" className="invalid-feedback">
-                        {errores.fecha}
-                      </div>
-                    ) : (
-                      <p id="fecha-ayuda" className="form-text mb-0">
-                        Semana de lunes a domingo: puedes cargarla hasta el lunes siguiente.
+                <div>
+                  <label htmlFor="actividad" className="etiqueta">
+                    Actividad sin evidencia
+                  </label>
+                  <select
+                    ref={refs.actividad}
+                    id="actividad"
+                    className={`form-select form-select-lg ${errores.actividad ? 'is-invalid' : ''}`}
+                    value={actividadId}
+                    onChange={(e) => {
+                      setActividadId(e.target.value)
+                      limpiarError('actividad')
+                    }}
+                    aria-invalid={!!errores.actividad}
+                    aria-describedby={errores.actividad ? 'actividad-error' : 'actividad-ayuda'}
+                  >
+                    <option value="">Selecciona una actividad</option>
+                    {pendientes.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.nombre} — {formatearFecha(a.fecha)}
+                      </option>
+                    ))}
+                  </select>
+                  {errores.actividad ? (
+                    <div id="actividad-error" className="invalid-feedback">
+                      {errores.actividad}
+                    </div>
+                  ) : (
+                    actividad && (
+                      <p id="actividad-ayuda" className="form-text mb-0">
+                        {actividad.codigo && <>{actividad.codigo} · </>}
+                        {actividad.item}
                       </p>
-                    )}
-                  </div>
-
-                  <div className="mb-3">
-                    <label htmlFor={idDesc} className="etiqueta">
-                      Descripción
-                    </label>
-                    <textarea
-                      ref={refs.descripcion}
-                      id={idDesc}
-                      className={`form-control ${errores.descripcion ? 'is-invalid' : ''}`}
-                      rows={3}
-                      maxLength={MAX_DESCRIPCION}
-                      placeholder="¿Qué actividad realizaste?"
-                      value={descripcion}
-                      onChange={(e) => {
-                        setDescripcion(e.target.value)
-                        limpiarError('descripcion')
-                      }}
-                      aria-invalid={!!errores.descripcion}
-                      aria-describedby={errores.descripcion ? `${idDesc}-error` : undefined}
-                    />
-                    {errores.descripcion && (
-                      <div id={`${idDesc}-error`} className="invalid-feedback">
-                        {errores.descripcion}
-                      </div>
-                    )}
-                  </div>
-
-                  <div>
-                    <label htmlFor={idAccion} className="etiqueta">
-                      Acción realizada <span className="etiqueta__opcional">(opcional)</span>
-                    </label>
-                    <textarea
-                      id={idAccion}
-                      className={`form-control ${errores.accion ? 'is-invalid' : ''}`}
-                      rows={2}
-                      placeholder="Ej.: derivación, levantamiento, reunión"
-                      value={accion}
-                      onChange={(e) => {
-                        setAccion(e.target.value)
-                        limpiarError('accion')
-                      }}
-                      aria-invalid={!!errores.accion}
-                      aria-describedby={errores.accion ? `${idAccion}-error` : undefined}
-                    />
-                    {errores.accion && (
-                      <div id={`${idAccion}-error`} className="invalid-feedback">
-                        {errores.accion}
-                      </div>
-                    )}
-                  </div>
-                </>
+                    )
+                  )}
+                </div>
               )}
             </div>
           </div>
 
           {/* Foto de evidencia */}
-          {(modo === 'nueva' || pendientes.length > 0) && (
+          {pendientes.length > 0 && (
             <fieldset className="card tarjeta">
               <div className="card-body">
                 <legend className="etiqueta float-none">Foto de evidencia</legend>
@@ -529,7 +344,7 @@ export default function PantallaEvidencia({
             </fieldset>
           )}
 
-          {(modo === 'nueva' || pendientes.length > 0) && (
+          {pendientes.length > 0 && (
             <div>
               <button
                 type="submit"
@@ -543,10 +358,8 @@ export default function PantallaEvidencia({
                   </>
                 ) : !foto ? (
                   'Adjunta una foto primero'
-                ) : modo === 'existente' ? (
-                  'Enviar evidencia para revisión'
                 ) : (
-                  'Registrar actividad y enviar foto'
+                  'Enviar evidencia para revisión'
                 )}
               </button>
               <p className="small texto-suave text-center mt-2 mb-0">

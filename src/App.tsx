@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, ErrorSGR, type Actividad, type Directivo, type Funcionario, type Item } from './services'
+import { api, ErrorSGR, type Actividad, type Directivo, type Funcionario } from './services'
 import { configurarBarras, escucharBotonAtras } from './nativo'
 import { IconoCalendario, IconoCamara, IconoInicio, IconoUsuario, type FiltroEstado, type Pantalla } from './ui'
 import PantallaIngreso from './pantallas/Ingreso'
@@ -49,7 +49,6 @@ export default function App() {
   const [pantalla, setPantalla] = useState<Pantalla>('inicio')
   const [filtro, setFiltro] = useState<FiltroEstado>('todas')
   const [actividades, setActividades] = useState<Actividad[]>([])
-  const [items, setItems] = useState<Item[]>([])
   const [directivos, setDirectivos] = useState<Directivo[]>([])
   const [cargando, setCargando] = useState(false)
   const [aviso, setAviso] = useState<string | null>(null)
@@ -83,11 +82,10 @@ export default function App() {
     if (!funcionario) return
     let vigente = true
     setCargando(true)
-    Promise.all([api.listarActividades(), api.listarItems(), api.listarDirectivos()])
-      .then(([acts, its, dirs]) => {
+    Promise.all([api.listarActividades(), api.listarDirectivos()])
+      .then(([acts, dirs]) => {
         if (!vigente) return
         setActividades(acts)
-        setItems(its)
         setDirectivos(dirs)
       })
       .catch((err) => vigente && informarError(err))
@@ -145,7 +143,6 @@ export default function App() {
     await api.cerrarSesion().catch(() => undefined)
     setFuncionario(null)
     setActividades([])
-    setItems([])
     setDirectivos([])
     setPantalla('inicio')
     setFiltro('todas')
@@ -197,7 +194,6 @@ export default function App() {
         {pantalla === 'evidencia' && (
           <PantallaEvidencia
             actividades={actividades}
-            items={items}
             actividadInicial={actividadElegida}
             onRegistrada={alRegistrar}
             onIr={ir}
