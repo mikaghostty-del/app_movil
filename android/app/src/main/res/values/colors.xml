@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Paleta de la web del SGR: granate, granate profundo y crema. -->
+    <color name="colorPrimary">#7A1B1E</color>
+    <color name="colorPrimaryDark">#591314</color>
+    <color name="colorAccent">#7A1B1E</color>
+</resources>
