@@ -1,14 +1,16 @@
 import { useState } from 'react'
-import { api, type Actividad, type Directivo, type EstadoRevisado, type Funcionario } from '../services'
+import { api, type Actividad, type Compromiso, type Directivo, type EstadoRevisado, type Funcionario, type Referencia } from '../services'
 import { abrirEnlaceExterno } from '../nativo'
 import {
   Avatar,
   capitalizar,
   contarPorEstado,
+  destinosDeFoto,
   formatearFecha,
   IconoCalendario,
   IconoCamara,
   IconoCorreo,
+  IconoDocumento,
   TituloPantalla,
   TituloSeccion,
   type FiltroEstado,
@@ -24,25 +26,33 @@ const RESUMEN: Array<{ estado: EstadoRevisado; etiqueta: string }> = [
 export default function PantallaInicio({
   funcionario,
   actividades,
+  compromisos,
   directivos,
   cargando,
   onIr,
   onVerEstado,
+  onVerCompromisos,
   onSubirEvidencia,
+  onAbrir,
   onAviso,
 }: {
   funcionario: Funcionario
   actividades: Actividad[]
+  compromisos: Compromiso[]
   directivos: Directivo[]
   cargando: boolean
   onIr: (p: Pantalla) => void
   onVerEstado: (f: FiltroEstado) => void
-  onSubirEvidencia: (actividadId: string) => void
+  onVerCompromisos: () => void
+  onSubirEvidencia: (ref: Referencia) => void
+  onAbrir: (ref: Referencia) => void
   onAviso: (mensaje: string) => void
 }) {
   const [verTodos, setVerTodos] = useState(false)
   const conteo = contarPorEstado(actividades)
-  const pendientes = actividades.filter((a) => a.puedeSubirEvidencia)
+  const pendientes = destinosDeFoto(actividades, compromisos)
+  const compromisosAbiertos = compromisos.filter((c) => c.estado !== 'realizado' && c.estado !== 'retirado')
+  const compromisosVencidos = compromisosAbiertos.filter((c) => c.plazo === 'vencida').length
   const fechaHoy = capitalizar(
     new Intl.DateTimeFormat('es-CL', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' }).format(
       new Date(),
@@ -153,6 +163,25 @@ export default function PantallaInicio({
                 </span>
               </button>
             </div>
+            <div className="col-12">
+              <button type="button" className="modulo modulo--fila" onClick={onVerCompromisos}>
+                <span className="modulo__icono">
+                  <IconoDocumento />
+                </span>
+                <span className="min-w-0">
+                  <span className="modulo__titulo">Compromisos del Tubo</span>
+                  <span className="modulo__detalle">Asignados a ti, con fecha límite</span>
+                  <span className="modulo__pie">
+                    {cargando
+                      ? 'Cargando…'
+                      : `${compromisosAbiertos.length} ${compromisosAbiertos.length === 1 ? 'abierto' : 'abiertos'}`}
+                    {!cargando && compromisosVencidos > 0 && (
+                      <strong className="text-rojo">&nbsp;· {compromisosVencidos} vencido{compromisosVencidos === 1 ? '' : 's'}</strong>
+                    )}
+                  </span>
+                </span>
+              </button>
+            </div>
           </div>
         </section>
 
@@ -183,25 +212,27 @@ export default function PantallaInicio({
           {pendientes.length === 0 ? (
             <div className="card tarjeta">
               <div className="card-body small texto-suave">
-                {cargando ? 'Cargando…' : 'No tienes actividades esperando foto. ¡Todo al día!'}
+                {cargando ? 'Cargando…' : 'No tienes nada esperando foto. ¡Todo al día!'}
               </div>
             </div>
           ) : (
             <ul className="list-unstyled d-grid gap-2 mb-0">
-              {pendientes.slice(0, 3).map((a) => (
-                <li key={a.id} className="card tarjeta">
+              {pendientes.slice(0, 4).map((d) => (
+                <li key={d.clave} className="card tarjeta">
                   <div className="card-body d-flex align-items-center gap-3">
-                    <div className="min-w-0 flex-grow-1">
-                      <p className="fw-semibold text-navy mb-1 texto-recortado">{a.nombre}</p>
-                      <p className="small texto-suave mb-0">
-                        {a.item} · {formatearFecha(a.fecha)}
-                      </p>
-                    </div>
+                    <button type="button" className="pendiente__info min-w-0 flex-grow-1" onClick={() => onAbrir(d.ref)}>
+                      <span className="fw-semibold text-navy mb-1 texto-recortado d-block">{d.nombre}</span>
+                      <span className="small texto-suave d-block">
+                        {d.ref.tipo === 'compromiso' ? 'Compromiso · vence ' : `${d.item} · `}
+                        {formatearFecha(d.fecha)}
+                      </span>
+                      {d.motivo && <span className="small text-rojo d-block">Foto rechazada: toca para ver el motivo</span>}
+                    </button>
                     <button
                       type="button"
                       className="btn btn-primary btn-sm btn-tactil flex-shrink-0"
-                      onClick={() => onSubirEvidencia(a.id)}
-                      aria-label={`Subir evidencia de ${a.nombre}`}
+                      onClick={() => onSubirEvidencia(d.ref)}
+                      aria-label={`Subir foto de ${d.nombre}`}
                     >
                       Subir
                     </button>

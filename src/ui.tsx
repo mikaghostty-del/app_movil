@@ -1,8 +1,8 @@
 // Utilidades, iconos y componentes compartidos por las pantallas.
 import { useEffect, useRef, type ReactNode } from 'react'
-import type { Actividad, EstadoActividad, EstadoRevisado } from './services'
+import type { Actividad, Compromiso, EstadoActividad, EstadoRevisado, Referencia } from './services'
 
-export type Pantalla = 'inicio' | 'evidencia' | 'estado' | 'perfil'
+export type Pantalla = 'inicio' | 'evidencia' | 'estado' | 'perfil' | 'detalle'
 export type FiltroEstado = 'todas' | EstadoRevisado
 
 // ─── Utilidades ──────────────────────────────────────────────────────────────
@@ -58,6 +58,42 @@ export function contarPorEstado(actividades: Actividad[]): Record<EstadoActivida
   const conteo: Record<EstadoActividad, number> = { aprobada: 0, revision: 0, rechazada: 0, sin_evidencia: 0 }
   for (const a of actividades) conteo[a.estado] += 1
   return conteo
+}
+
+export function formatearFechaHora(iso: string): string {
+  const fecha = new Date(iso)
+  if (Number.isNaN(fecha.getTime())) return iso
+  return new Intl.DateTimeFormat('es-CL', { dateStyle: 'medium', timeStyle: 'short' }).format(fecha)
+}
+
+/** Clave única de un registro: «actividad:12» o «compromiso:5». */
+export function claveDe(ref: Referencia): string {
+  return `${ref.tipo}:${ref.id}`
+}
+
+/** Registro que espera una foto: primera evidencia, foto rechazada o compromiso del Tubo. */
+export interface DestinoFoto {
+  ref: Referencia
+  clave: string
+  codigo: string
+  nombre: string
+  item: string
+  /** Fecha de la actividad o fecha límite del compromiso. */
+  fecha: string
+  /** Motivo del rechazo anterior, si la foto se vuelve a enviar. */
+  motivo: string
+}
+
+export function destinosDeFoto(actividades: Actividad[], compromisos: Compromiso[]): DestinoFoto[] {
+  const deActividades = actividades
+    .filter((a) => a.puedeSubirEvidencia || a.puedeReenviarFoto)
+    .map((a) => ({ ref: { tipo: 'actividad', id: a.id } as Referencia, a }))
+    .map(({ ref, a }) => ({ ref, clave: claveDe(ref), codigo: a.codigo, nombre: a.nombre, item: a.item, fecha: a.fecha, motivo: a.puedeReenviarFoto ? a.motivo : '' }))
+  const deCompromisos = compromisos
+    .filter((c) => c.puedeSubirFoto)
+    .map((c) => ({ ref: { tipo: 'compromiso', id: c.id } as Referencia, c }))
+    .map(({ ref, c }) => ({ ref, clave: claveDe(ref), codigo: c.codigo, nombre: c.nombre, item: c.item, fecha: c.fechaLimite, motivo: c.motivo }))
+  return [...deActividades, ...deCompromisos]
 }
 
 export function capitalizar(texto: string): string {
@@ -194,14 +230,20 @@ export function Avatar({ iniciales, tamano = 'md', enLinea = false }: { iniciale
   )
 }
 
-export function Semaforo({ estado }: { estado: EstadoActividad }) {
+export function Semaforo({ estado, texto }: { estado: EstadoActividad; texto?: string }) {
   return (
     <span className={`semaforo semaforo--${estado}`}>
       <span className="semaforo__luz" aria-hidden="true" />
-      {ETIQUETA_ESTADO[estado]}
+      {texto || ETIQUETA_ESTADO[estado]}
     </span>
   )
 }
+
+export const IconoFlecha = ({ size = 18, atras = false }: { size?: number; atras?: boolean }) => (
+  <Icono size={size}>
+    <path d={atras ? 'M15 18l-6-6 6-6' : 'M9 18l6-6-6-6'} />
+  </Icono>
+)
 
 /** Título de pantalla que recibe el foco al montar (anuncia el cambio de pantalla). */
 export function TituloPantalla({ children, className = '' }: { children: ReactNode; className?: string }) {

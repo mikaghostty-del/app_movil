@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, ErrorSGR, type Actividad, type Directivo, type Funcionario } from './services'
+import { api, ErrorSGR, type Actividad, type Compromiso, type Directivo, type Funcionario, type Referencia } from './services'
 import { configurarBarras, escucharBotonAtras } from './nativo'
 import { IconoCalendario, IconoCamara, IconoInicio, IconoUsuario, type FiltroEstado, type Pantalla } from './ui'
 import PantallaIngreso from './pantallas/Ingreso'
 import PantallaInicio from './pantallas/Inicio'
 import PantallaEvidencia from './pantallas/Evidencia'
-import PantallaEstado from './pantallas/Estado'
+import PantallaEstado, { type Lista } from './pantallas/Estado'
+import PantallaDetalle from './pantallas/Detalle'
 import PantallaPerfil from './pantallas/Perfil'
 
 // ─── Barra inferior ──────────────────────────────────────────────────────────
@@ -49,10 +50,15 @@ export default function App() {
   const [pantalla, setPantalla] = useState<Pantalla>('inicio')
   const [filtro, setFiltro] = useState<FiltroEstado>('todas')
   const [actividades, setActividades] = useState<Actividad[]>([])
+  const [compromisos, setCompromisos] = useState<Compromiso[]>([])
+  const [lista, setLista] = useState<Lista>('actividades')
+  const [detalle, setDetalle] = useState<Referencia | null>(null)
+  // Pantalla a la que vuelve «Volver» desde el detalle.
+  const [origenDetalle, setOrigenDetalle] = useState<Pantalla>('estado')
   const [directivos, setDirectivos] = useState<Directivo[]>([])
   const [cargando, setCargando] = useState(false)
   const [aviso, setAviso] = useState<string | null>(null)
-  const [actividadElegida, setActividadElegida] = useState<string | undefined>()
+  const [destinoFoto, setDestinoFoto] = useState<Referencia | undefined>()
   // Cambia en cada navegación para remontar la pantalla y enfocar su título.
   const [visita, setVisita] = useState(0)
 
@@ -63,6 +69,7 @@ export default function App() {
     api.alExpirarSesion(() => {
       setFuncionario(null)
       setActividades([])
+      setCompromisos([])
       setPantalla('inicio')
       setAviso('Tu sesión del SGR expiró. Vuelve a ingresar.')
     })
@@ -74,7 +81,12 @@ export default function App() {
   }, [])
 
   const recargarActividades = useCallback(() => {
-    api.listarActividades().then(setActividades).catch(informarError)
+    Promise.all([api.listarActividades(), api.listarCompromisos()])
+      .then(([acts, comps]) => {
+        setActividades(acts)
+        setCompromisos(comps)
+      })
+      .catch(informarError)
   }, [informarError])
 
   // Carga inicial al ingresar.
@@ -82,10 +94,11 @@ export default function App() {
     if (!funcionario) return
     let vigente = true
     setCargando(true)
-    Promise.all([api.listarActividades(), api.listarDirectivos()])
-      .then(([acts, dirs]) => {
+    Promise.all([api.listarActividades(), api.listarCompromisos(), api.listarDirectivos()])
+      .then(([acts, comps, dirs]) => {
         if (!vigente) return
         setActividades(acts)
+        setCompromisos(comps)
         setDirectivos(dirs)
       })
       .catch((err) => vigente && informarError(err))
@@ -106,7 +119,7 @@ export default function App() {
     (p: Pantalla, f?: FiltroEstado) => {
       if (f) setFiltro(f)
       else if (p === 'estado') setFiltro('todas')
-      if (p !== 'evidencia') setActividadElegida(undefined)
+      if (p !== 'evidencia') setDestinoFoto(undefined)
       // El delegado puede haber revisado evidencias: refrescar al volver a las listas.
       if (api.modo === 'sgr' && (p === 'estado' || p === 'inicio')) recargarActividades()
       setPantalla(p)
@@ -116,20 +129,37 @@ export default function App() {
     [recargarActividades],
   )
 
-  function subirEvidenciaDe(actividadId: string) {
-    setActividadElegida(actividadId)
+  function subirFotoDe(ref: Referencia) {
+    setDestinoFoto(ref)
     setPantalla('evidencia')
     setVisita((v) => v + 1)
     window.scrollTo({ top: 0 })
   }
 
+  function abrirDetalle(ref: Referencia) {
+    setOrigenDetalle(pantalla === 'detalle' ? origenDetalle : pantalla)
+    setDetalle(ref)
+    setPantalla('detalle')
+    setVisita((v) => v + 1)
+    window.scrollTo({ top: 0 })
+  }
+
+  function verCompromisos() {
+    setLista('compromisos')
+    ir('estado', 'todas')
+  }
+
   // Botón «Atrás» de Android: vuelve a Inicio; desde Inicio o Ingreso, cierra la app.
-  const estadoAtras = useRef({ conSesion: false, pantalla: 'inicio' as Pantalla })
-  estadoAtras.current = { conSesion: !!funcionario, pantalla }
+  const estadoAtras = useRef({ conSesion: false, pantalla: 'inicio' as Pantalla, origen: 'estado' as Pantalla })
+  estadoAtras.current = { conSesion: !!funcionario, pantalla, origen: origenDetalle }
   useEffect(
     () =>
       escucharBotonAtras(() => {
-        const { conSesion, pantalla: actual } = estadoAtras.current
+        const { conSesion, pantalla: actual, origen } = estadoAtras.current
+        if (conSesion && actual === 'detalle') {
+          ir(origen)
+          return true
+        }
         if (conSesion && actual !== 'inicio') {
           ir('inicio')
           return true
@@ -143,13 +173,20 @@ export default function App() {
     await api.cerrarSesion().catch(() => undefined)
     setFuncionario(null)
     setActividades([])
+    setCompromisos([])
     setDirectivos([])
+    setDetalle(null)
+    setLista('actividades')
     setPantalla('inicio')
     setFiltro('todas')
   }
 
-  function alRegistrar(a: Actividad) {
+  function alActualizarActividad(a: Actividad) {
     setActividades((prev) => (prev.some((x) => x.id === a.id) ? prev.map((x) => (x.id === a.id ? a : x)) : [a, ...prev]))
+  }
+
+  function alActualizarCompromiso(c: Compromiso) {
+    setCompromisos((prev) => prev.map((x) => (x.id === c.id ? c : x)))
   }
 
   const avisoVisible = aviso && (
@@ -183,42 +220,68 @@ export default function App() {
           <PantallaInicio
             funcionario={funcionario}
             actividades={actividades}
+            compromisos={compromisos}
             directivos={directivos}
             cargando={cargando}
             onIr={ir}
-            onVerEstado={(f) => ir('estado', f)}
-            onSubirEvidencia={subirEvidenciaDe}
+            onVerEstado={(f) => {
+              setLista('actividades')
+              ir('estado', f)
+            }}
+            onVerCompromisos={verCompromisos}
+            onSubirEvidencia={subirFotoDe}
+            onAbrir={abrirDetalle}
             onAviso={setAviso}
           />
         )}
         {pantalla === 'evidencia' && (
           <PantallaEvidencia
             actividades={actividades}
-            actividadInicial={actividadElegida}
-            onRegistrada={alRegistrar}
+            compromisos={compromisos}
+            inicial={destinoFoto}
+            onActividad={alActualizarActividad}
+            onCompromiso={alActualizarCompromiso}
             onIr={ir}
           />
         )}
         {pantalla === 'estado' && (
           <PantallaEstado
             actividades={actividades}
+            compromisos={compromisos}
             cargando={cargando}
+            lista={lista}
             filtro={filtro}
+            onLista={(l) => {
+              setLista(l)
+              setFiltro('todas')
+            }}
             onFiltro={setFiltro}
-            onSubirEvidencia={subirEvidenciaDe}
+            onAbrir={abrirDetalle}
+          />
+        )}
+        {pantalla === 'detalle' && detalle && (
+          <PantallaDetalle
+            referencia={detalle}
+            actividades={actividades}
+            compromisos={compromisos}
+            onVolver={() => ir(origenDetalle)}
+            onSubirFoto={subirFotoDe}
           />
         )}
         {pantalla === 'perfil' && (
           <PantallaPerfil
             funcionario={funcionario}
             actividades={actividades}
-            onVerEstado={(f) => ir('estado', f)}
+            onVerEstado={(f) => {
+              setLista('actividades')
+              ir('estado', f)
+            }}
             onCerrarSesion={cerrarSesion}
           />
         )}
       </div>
       {avisoVisible}
-      <BarraInferior activa={pantalla} onIr={ir} />
+      <BarraInferior activa={pantalla === 'detalle' ? origenDetalle : pantalla} onIr={ir} />
     </div>
   )
 }

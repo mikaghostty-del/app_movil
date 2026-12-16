@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { api, ErrorSGR, type Actividad } from '../services'
+import { api, ErrorSGR, type Actividad, type Compromiso, type Referencia } from '../services'
 import {
+  claveDe,
+  destinosDeFoto,
   EncabezadoModulo,
   formatearFecha,
   formatearTamano,
@@ -15,6 +17,21 @@ type Campo = 'actividad' | 'foto' | 'general'
 type Errores = Partial<Record<Campo, string>>
 
 const ACEPTA_FOTO = 'image/jpeg,image/png,image/webp'
+// La cámara de Android solo se abre si se pide «image/*»; con tipos concretos
+// el WebView ofrece la galería. La foto de la cámara es JPEG.
+const ACEPTA_CAMARA = 'image/*'
+
+/** Resultado que se muestra tras enviar: la ficha actualizada que devolvió el SGR. */
+interface Enviado {
+  codigo: string
+  nombre: string
+  item: string
+  fecha: string
+  etiquetaFecha: string
+  estado: Actividad['estado']
+  estadoTexto: string
+  clave: string
+}
 
 /** Traduce los errores por campo del SGR a los campos de esta pantalla. */
 function erroresDesdeSGR(err: unknown): Errores {
@@ -32,25 +49,30 @@ function erroresDesdeSGR(err: unknown): Errores {
 
 export default function PantallaEvidencia({
   actividades,
-  actividadInicial,
-  onRegistrada,
+  compromisos,
+  inicial,
+  onActividad,
+  onCompromiso,
   onIr,
 }: {
   actividades: Actividad[]
-  actividadInicial?: string
-  onRegistrada: (a: Actividad) => void
+  compromisos: Compromiso[]
+  inicial?: Referencia
+  onActividad: (a: Actividad) => void
+  onCompromiso: (c: Compromiso) => void
   onIr: (p: Pantalla) => void
 }) {
-  const pendientes = actividades.filter((a) => a.puedeSubirEvidencia)
+  const pendientes = destinosDeFoto(actividades, compromisos)
+  const claveInicial = inicial ? claveDe(inicial) : ''
 
   const [actividadId, setActividadId] = useState(
-    actividadInicial && pendientes.some((a) => a.id === actividadInicial) ? actividadInicial : (pendientes[0]?.id ?? ''),
+    pendientes.some((d) => d.clave === claveInicial) ? claveInicial : (pendientes[0]?.clave ?? ''),
   )
   const [foto, setFoto] = useState<File | null>(null)
   const [vistaPrevia, setVistaPrevia] = useState<string | null>(null)
   const [errores, setErrores] = useState<Errores>({})
   const [enviando, setEnviando] = useState(false)
-  const [resultado, setResultado] = useState<Actividad | null>(null)
+  const [resultado, setResultado] = useState<Enviado | null>(null)
 
   const inputCamara = useRef<HTMLInputElement>(null)
   const inputGaleria = useRef<HTMLInputElement>(null)
@@ -60,7 +82,7 @@ export default function PantallaEvidencia({
   }
   const exitoRef = useRef<HTMLHeadingElement>(null)
 
-  const actividad = pendientes.find((a) => a.id === actividadId)
+  const actividad = pendientes.find((d) => d.clave === actividadId)
 
   // Vista previa local: la imagen no sale del dispositivo hasta confirmar.
   useEffect(() => {
@@ -101,7 +123,7 @@ export default function PantallaEvidencia({
 
   function validar(): Errores {
     const nuevos: Errores = {}
-    if (!actividadId) nuevos.actividad = 'Selecciona la actividad a la que corresponde la foto.'
+    if (!actividad) nuevos.actividad = 'Selecciona la actividad o el compromiso al que corresponde la foto.'
     if (!foto) nuevos.foto = 'Adjunta una foto como evidencia.'
     return nuevos
   }
@@ -116,15 +138,23 @@ export default function PantallaEvidencia({
     ev.preventDefault()
     const nuevos = validar()
     setErrores(nuevos)
-    if (Object.keys(nuevos).length > 0 || !foto) {
+    if (Object.keys(nuevos).length > 0 || !foto || !actividad) {
       enfocarPrimerError(nuevos)
       return
     }
     setEnviando(true)
     try {
-      const registrada = await api.subirEvidencia(actividadId, foto)
-      onRegistrada(registrada)
-      setResultado(registrada)
+      if (actividad.ref.tipo === 'actividad') {
+        const a = await api.subirEvidencia(actividad.ref.id, foto)
+        onActividad(a)
+        setResultado({ codigo: a.codigo, nombre: a.nombre, item: a.item, fecha: a.fecha, etiquetaFecha: 'Fecha', estado: a.estado, estadoTexto: a.estadoTexto, clave: actividad.clave })
+      } else {
+        const compromiso = compromisos.find((c) => c.id === actividad.ref.id)
+        if (!compromiso) throw new ErrorSGR('no_encontrado', 'El compromiso ya no está disponible.')
+        const c = await api.subirFotoCompromiso(compromiso, foto)
+        onCompromiso(c)
+        setResultado({ codigo: c.codigo, nombre: c.nombre, item: c.item, fecha: c.fechaLimite, etiquetaFecha: 'Fecha límite', estado: c.semaforo, estadoTexto: c.estadoTexto, clave: actividad.clave })
+      }
     } catch (err) {
       const e = erroresDesdeSGR(err)
       setErrores(e)
@@ -138,8 +168,8 @@ export default function PantallaEvidencia({
     setResultado(null)
     setFoto(null)
     setErrores({})
-    const restantes = pendientes.filter((a) => a.id !== resultado?.id)
-    setActividadId(restantes[0]?.id ?? '')
+    const restantes = pendientes.filter((d) => d.clave !== resultado?.clave)
+    setActividadId(restantes[0]?.clave ?? '')
   }
 
   if (resultado) {
@@ -173,11 +203,11 @@ export default function PantallaEvidencia({
                 <dd>{resultado.nombre}</dd>
                 <dt>Ítem</dt>
                 <dd>{resultado.item}</dd>
-                <dt>Fecha</dt>
+                <dt>{resultado.etiquetaFecha}</dt>
                 <dd>{formatearFecha(resultado.fecha)}</dd>
                 <dt>Estado</dt>
                 <dd>
-                  <Semaforo estado={resultado.estado} />
+                  <Semaforo estado={resultado.estado} texto={resultado.estadoTexto} />
                 </dd>
               </dl>
               <div className="d-grid gap-2">
@@ -211,15 +241,16 @@ export default function PantallaEvidencia({
             <div className="card-body">
               {pendientes.length === 0 ? (
                 <div className="text-center py-2">
-                  <p className="fw-semibold text-navy mb-1">No tienes actividades esperando foto</p>
+                  <p className="fw-semibold text-navy mb-1">No tienes nada esperando foto</p>
                   <p className="small texto-suave mb-0">
-                    Cuando tengas una actividad asignada sin evidencia, aparecerá aquí para subir su foto.
+                    Aquí aparecen tus actividades sin evidencia, las fotos rechazadas y los compromisos del Tubo que
+                    esperan su foto.
                   </p>
                 </div>
               ) : (
                 <div>
                   <label htmlFor="actividad" className="etiqueta">
-                    Actividad sin evidencia
+                    Actividad o compromiso
                   </label>
                   <select
                     ref={refs.actividad}
@@ -233,12 +264,24 @@ export default function PantallaEvidencia({
                     aria-invalid={!!errores.actividad}
                     aria-describedby={errores.actividad ? 'actividad-error' : 'actividad-ayuda'}
                   >
-                    <option value="">Selecciona una actividad</option>
-                    {pendientes.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.nombre} — {formatearFecha(a.fecha)}
-                      </option>
-                    ))}
+                    <option value="">Selecciona una opción</option>
+                    {[
+                      { tipo: 'actividad', etiqueta: 'Actividades' },
+                      { tipo: 'compromiso', etiqueta: 'Compromisos del Tubo' },
+                    ].map((grupo) => {
+                      const opciones = pendientes.filter((d) => d.ref.tipo === grupo.tipo)
+                      if (opciones.length === 0) return null
+                      return (
+                        <optgroup key={grupo.tipo} label={grupo.etiqueta}>
+                          {opciones.map((d) => (
+                            <option key={d.clave} value={d.clave}>
+                              {d.motivo ? '[Foto rechazada] ' : ''}
+                              {d.nombre} — {formatearFecha(d.fecha)}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )
+                    })}
                   </select>
                   {errores.actividad ? (
                     <div id="actividad-error" className="invalid-feedback">
@@ -246,10 +289,18 @@ export default function PantallaEvidencia({
                     </div>
                   ) : (
                     actividad && (
-                      <p id="actividad-ayuda" className="form-text mb-0">
-                        {actividad.codigo && <>{actividad.codigo} · </>}
-                        {actividad.item}
-                      </p>
+                      <div id="actividad-ayuda">
+                        <p className="form-text mb-0">
+                          {actividad.codigo && <>{actividad.codigo} · </>}
+                          {actividad.item}
+                          {actividad.ref.tipo === 'compromiso' && <> · vence {formatearFecha(actividad.fecha)}</>}
+                        </p>
+                        {actividad.motivo && (
+                          <p className="motivo-rechazo small mt-2 mb-0">
+                            <strong>Foto anterior rechazada:</strong> {actividad.motivo}
+                          </p>
+                        )}
+                      </div>
                     )
                   )}
                 </div>
@@ -265,7 +316,7 @@ export default function PantallaEvidencia({
                 <input
                   ref={inputCamara}
                   type="file"
-                  accept={ACEPTA_FOTO}
+                  accept={ACEPTA_CAMARA}
                   capture="environment"
                   className="d-none"
                   tabIndex={-1}

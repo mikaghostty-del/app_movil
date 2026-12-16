@@ -8,6 +8,7 @@ import {
   ErrorSGR,
   type Actividad,
   type CodigoError,
+  type Compromiso,
   type Directivo,
   type Funcionario,
   type Item,
@@ -21,25 +22,31 @@ let manejadorExpiracion: (() => void) | null = null
 
 const CODIGOS: ReadonlySet<string> = new Set<CodigoError>([
   'credenciales', 'rol_no_permitido', 'contrasena_temporal', 'cuenta_inactiva',
-  'sin_capacidad', 'sesion_invalida', 'ausencia',
+  'sin_capacidad', 'sesion_invalida', 'ausencia', 'conflicto', 'no_encontrado',
 ])
 
-async function solicitar<T>(ruta: string, init: RequestInit = {}): Promise<T> {
+async function conectar(ruta: string, init: RequestInit, accept: string): Promise<Response> {
   if (!BASE_URL) {
     throw new ErrorSGR('servicio', 'Falta configurar VITE_SGR_API_URL para conectar con el SGR.')
   }
-  const cabeceras: Record<string, string> = { Accept: 'application/json' }
+  const cabeceras: Record<string, string> = { Accept: accept }
   if (token) cabeceras.Authorization = `Bearer ${token}`
   if (typeof init.body === 'string') cabeceras['Content-Type'] = 'application/json'
 
-  let respuesta: Response
   try {
-    respuesta = await fetch(`${BASE_URL}${ruta}`, { ...init, headers: { ...cabeceras, ...init.headers } })
+    return await fetch(`${BASE_URL}${ruta}`, { ...init, headers: { ...cabeceras, ...init.headers } })
   } catch {
     throw new ErrorSGR('servicio', 'No fue posible conectar con el SGR. Revisa tu conexión a internet.')
   }
-  if (respuesta.status === 204) return undefined as T
+}
 
+async function solicitar<T>(ruta: string, init: RequestInit = {}): Promise<T> {
+  const respuesta = await conectar(ruta, init, 'application/json')
+  if (respuesta.status === 204) return undefined as T
+  return leerJson<T>(respuesta)
+}
+
+async function leerJson<T>(respuesta: Response): Promise<T> {
   let cuerpo: { error?: string; codigo?: string; campos?: Record<string, string[]> } & Record<string, unknown> = {}
   try {
     cuerpo = await respuesta.json()
@@ -96,6 +103,10 @@ export const proveedorSGR: ProveedorSGR = {
     return (await solicitar<{ directivos: Directivo[] }>('/cabecera/')).directivos
   },
 
+  async listarCompromisos() {
+    return (await solicitar<{ compromisos: Compromiso[] }>('/compromisos/')).compromisos
+  },
+
   subirEvidencia(actividadId, foto) {
     const datos = new FormData()
     datos.append('foto', foto)
@@ -105,14 +116,21 @@ export const proveedorSGR: ProveedorSGR = {
     })
   },
 
-  registrarActividad({ itemId, fecha, descripcion, accion, foto }) {
+  subirFotoCompromiso(compromiso, foto) {
     const datos = new FormData()
-    datos.append('item', itemId)
-    datos.append('fecha', fecha)
-    datos.append('descripcion', descripcion)
-    datos.append('accion', accion)
+    datos.append('revision', String(compromiso.revision))
     datos.append('foto', foto)
-    return solicitar<Actividad>('/actividades/', { method: 'POST', body: datos })
+    return solicitar<Compromiso>(`/compromisos/${encodeURIComponent(compromiso.id)}/foto/`, {
+      method: 'POST',
+      body: datos,
+    })
+  },
+
+  async obtenerFoto({ tipo, id }) {
+    const ruta = tipo === 'actividad' ? `/actividades/${encodeURIComponent(id)}/evidencia/` : `/compromisos/${encodeURIComponent(id)}/foto/`
+    const respuesta = await conectar(ruta, {}, 'image/*')
+    if (!respuesta.ok) await leerJson(respuesta)
+    return respuesta.blob()
   },
 
   alExpirarSesion(manejador) {
